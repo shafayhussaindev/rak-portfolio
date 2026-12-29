@@ -137,7 +137,7 @@ export default function App() {
       </div>
 
       <a className="skip" href="#content">Skip to content</a>
-      <header className="topbar glass">
+      <header className="topbar wood">
         <a className="brand" href="#/home" aria-label="Ray4nimates, home">
           <span className="avatar">R4</span>
           <span className="brand-name">Ray4nimates</span>
@@ -147,7 +147,7 @@ export default function App() {
             <a key={n} className="magnetic" href={`#/${n.toLowerCase()}`} aria-current={page === n.toLowerCase() ? 'page' : undefined}>{n}</a>
           ))}
         </nav>
-        <a className="btn primary magnetic" href={`mailto:${EMAIL}`}>Hire me</a>
+        <a className="btn magnetic" href={`mailto:${EMAIL}`}>Hire me</a>
       </header>
 
       <main id="content">
@@ -292,7 +292,7 @@ export default function App() {
         </>}
       </main>
 
-      <footer className="footer glass">
+      <footer className="footer wood">
         <span>© {new Date().getFullYear()} Ray4nimates</span>
         <nav aria-label="Footer">
           {PAGES.map((n) => <a key={n} href={`#/${n.toLowerCase()}`}>{n}</a>)}
