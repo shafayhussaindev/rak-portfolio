@@ -2,9 +2,14 @@ import * as THREE from 'three'
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js'
 import { MeshoptDecoder } from 'three/examples/jsm/libs/meshopt_decoder.module.js'
 import { Reflector } from 'three/examples/jsm/objects/Reflector.js'
+import { boat } from './boat.js'
 import { screen } from './cinema.js'
+import { COVE, cove, coveBank, terrain } from './cove.js'
+import { pigeons } from './pigeons.js'
 import { pond } from './pond.js'
 import { board, signpost, sparks } from './signs.js'
+import { den, lot } from './den.js'
+import { clearing, treehouse } from './treehouse.js'
 
 // The forest behind the site: a stream winding between mossy banks. Metres, y up, water at y 0, the camera travels down -z.
 // Scans and textures: polyhaven.com (CC0), compressed into public/forest. Terrain, trunks and water are built here.
@@ -14,7 +19,8 @@ export const LOOP = 60
 const CELL = 12, CELLS = LOOP / CELL, HALF = 17
 const TAU = Math.PI * 2, K = TAU / LOOP
 
-const rand = (() => { let s = 11; return () => ((s = (s * 16807) % 2147483647) / 2147483647) })()
+let seed = 11
+const rand = () => ((seed = (seed * 16807) % 2147483647) / 2147483647)
 const between = (a, b) => a + (b - a) * rand()
 const pick = (list) => list[(rand() * list.length) | 0]
 const smooth = (a, b, x) => { const t = Math.min(1, Math.max(0, (x - a) / (b - a))); return t * t * (3 - 2 * t) }
@@ -44,6 +50,8 @@ function land(x, z) {
   return -0.6 * smooth(0.1, -1.5, d) + 0.34 * smooth(-0.1, 0.8, d) + 0.02 * Math.max(0, d) ** 2 + 0.05 * Math.max(0, d)
     + n24(x * 0.4, z * 0.4) * 0.5 * rough + n75(x * 1.25, z * 1.25) * (0.05 + 0.13 * rough)
 }
+const coveLand = terrain(n24, n75), glade = clearing(n24, n75), yard = lot(glade)
+const here = { bank, land } // the map that shows: the valley, the cove of the UGC page, or the clearings of the Stories and Work pages
 
 // --- where the signs stand: z along the stream, side of the water, which way they face -----------------
 export const STOPS = {
@@ -89,15 +97,16 @@ async function load() {
     const [map, normalMap, hra] = await Promise.all([tex(`${id}_diff.webp`, true), tex(`${id}_nor.webp`), tex(`${id}_hra.webp`)]) // hra: height, roughness, occlusion
     return { map, normalMap, hra }
   }
-  const [models, sets, pano, env] = await Promise.all([
+  const [models, sets, pano, env, person] = await Promise.all([
     Promise.all(MODELS.map(async (m) => [m, parts((await gltf.loadAsync(`${BASE}${m}.glb`)).scene)])),
     Promise.all(Object.entries(SETS).map(async ([k, id]) => [k, await set(id)])),
     tex('misty_pines.webp', true), tex('env.webp', true),
+    gltf.loadAsync('/boat/character.glb').then((g) => g.scene),
   ])
   pano.wrapS = THREE.MirroredRepeatWrapping
   pano.wrapT = THREE.ClampToEdgeWrapping
   env.mapping = THREE.EquirectangularReflectionMapping
-  return { models: Object.fromEntries(models), sets: Object.fromEntries(sets), pano, env }
+  return { models: Object.fromEntries(models), sets: Object.fromEntries(sets), pano, env, person }
 }
 
 // every mesh of a scan as { geo, mat }, unpacked to floats and centred on its own footprint
@@ -246,14 +255,19 @@ function water(px) {
       uniforms: {
         color: { value: null }, tDiffuse: { value: null }, textureMatrix: { value: null },
         uTime: { value: 0 }, uSunDir: { value: null }, uSunCol: { value: null }, uFog: { value: new THREE.Color() }, uDensity: { value: 0.05 }, uTouch: { value: new THREE.Vector4(0, 0, 0, 0) },
+        uBoat: { value: new THREE.Vector4(0, 0, 0, 0) }, uOars: { value: [new THREE.Vector3(0, 0, 9), new THREE.Vector3(0, 0, 9)] }, uCove: { value: 0 },
       },
       vertexShader: /* glsl */ `
         uniform mat4 textureMatrix; varying vec4 vR; varying vec3 vP;
         void main() { vR = textureMatrix * vec4(position, 1.0); vec4 w = modelMatrix * vec4(position, 1.0); vP = w.xyz; gl_Position = projectionMatrix * viewMatrix * w; }`,
       fragmentShader: /* glsl */ `
         uniform sampler2D tDiffuse; uniform float uTime, uDensity; uniform vec3 uSunDir, uSunCol, uFog; uniform vec4 uTouch;
+        uniform vec4 uBoat; // x, z, heading, strength of the wake
+        uniform vec3 uOars[2]; // x, z where a blade went in, seconds since
+        uniform float uCove; // 1: the still pond below the cascade
         varying vec4 vR; varying vec3 vP;
         ${STREAM}
+        ${COVE}
         float hash(vec2 p) { vec3 q = fract(vec3(p.xyx) * 0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y) * q.z); }
         float noise(vec2 p) { vec2 i = floor(p), f = fract(p), u = f * f * (3.0 - 2.0 * f);
           return mix(mix(hash(i), hash(i + vec2(1, 0)), u.x), mix(hash(i + vec2(0, 1)), hash(i + vec2(1, 1)), u.x), u.y); }
@@ -261,10 +275,24 @@ function water(px) {
           float t = uTime;
           float h = noise(p * vec2(1.7, 0.8) - vec2(t * 0.1, t * 0.42)) * 0.55 + noise(p * vec2(4.2, 2.1) - vec2(-t * 0.16, t * 0.8)) * 0.16 * near + noise(p * vec2(9.0, 5.0) - vec2(t * 0.3, t * 1.4)) * 0.035 * near * near;
           float r = length(p - uTouch.xy);
-          return h + uTouch.z * 0.5 * sin(r * 22.0 - t * 9.0) * exp(-r * 2.6);
+          h += uTouch.z * 0.5 * sin(r * 22.0 - t * 9.0) * exp(-r * 2.6);
+          if (uCove > 0.5) { // rings spread from the foot of the cascade
+            float f = length((p - vec2(0.15, -10.2)) * vec2(0.8, 1.0));
+            h = h * 0.6 + (0.3 * sin(f * 9.0 - t * 4.5) + 0.2 * sin(f * 15.0 - t * 7.0 + p.x * 2.0)) * exp(-f * 0.55) + (noise(p * 6.0 + t) - 0.5) * 1.6 * exp(-f * 1.3);
+          }
+          if (uBoat.w > 0.0) {
+            vec2 q = p - uBoat.xy, aft = vec2(sin(uBoat.z), cos(uBoat.z));
+            float back = dot(q, aft) + 1.35, side = abs(q.x * aft.y - q.y * aft.x), arm = side - 0.1 - 0.42 * sqrt(max(back, 0.0));
+            h += uBoat.w * smoothstep(0.0, 0.5, back) * exp(-max(back, 0.0) * 0.28) * (0.5 * sin(arm * 17.0 + back * 3.0 - t * 5.0) * exp(-arm * arm * 9.0) + 0.3 * smoothstep(2.4, 3.0, back) * exp(-side * side * 7.0) * (noise(q * 9.0 - aft * t * 3.0) - 0.5));
+            for (int i = 0; i < 2; i++) {
+              float o = length(p - uOars[i].xy), age = uOars[i].z;
+              h += 0.6 * sin(o * 24.0 - age * 11.0) * exp(-abs(o - age * 0.4) * 5.0 - age * 1.7) * smoothstep(0.0, 0.15, age);
+            }
+          }
+          return h;
         }
         void main() {
-          float d = -bank(vP.xz);
+          float d = -(uCove > 0.5 ? cove(vP.xz) : bank(vP.xz));
           vec3 V = cameraPosition - vP; float dist = length(V); V /= dist;
           float e = 0.03 + dist * 0.008, near = 1.0 / (1.0 + dist * 0.12);
           float h = swell(vP.xz, near);
@@ -276,6 +304,10 @@ function water(px) {
           vec3 murk = mix(vec3(0.05, 0.05, 0.03), vec3(0.008, 0.02, 0.018), smoothstep(0.1, 1.2, d)) * (uSunCol * 0.25 + uFog * 3.0);
           vec3 H = normalize(V + uSunDir);
           vec3 col = mix(murk, mirror, F) + uSunCol * pow(max(dot(N, H), 0.0), 260.0) * 0.5;
+          if (uCove > 0.5) { // foam where the water lands
+            float f = length((vP.xz - vec2(0.15, -10.25)) * vec2(0.75, 1.0)), froth = noise(vP.xz * 7.0 + vec2(0.0, -uTime * 1.3)) * 0.6 + noise(vP.xz * 19.0 - vec2(uTime, uTime * 2.0)) * 0.4;
+            col = mix(col, uFog * 1.7 + uSunCol * 0.2, 0.9 * smoothstep(0.0, 0.25, froth - 0.12 - f * 0.34));
+          }
           float fog = 1.0 - exp(-uDensity * uDensity * dist * dist);
           float a = mix(smoothstep(-0.05, 0.7, d) * 0.85 + 0.1, 1.0, F) * smoothstep(-0.12, 0.05, d + (h - 0.4) * 0.12);
           gl_FragColor = vec4(mix(col, uFog, fog), a);
@@ -285,6 +317,8 @@ function water(px) {
   Object.assign(w.material.uniforms, { uTime: wind.uTime, uSunDir: wind.uSunDir, uSunCol: wind.uSunCol }) // Reflector clones uniforms: share the live ones again
   const twin = w.getReflectionCamera // it copies the camera, layers too: the undergrowth (layer 1) stays out of the mirror
   w.getReflectionCamera = function (c) { const r = twin.call(this, c); r.layers.set(0); return r }
+  const draw = w.onBeforeRender
+  w.onBeforeRender = (...a) => w.userData.skip || draw.apply(w, a) // set by Forest.jsx
   w.material.transparent = true
   w.rotation.x = -Math.PI / 2
   return w
@@ -321,15 +355,15 @@ function motes(n) {
   geo.setAttribute('seed', new THREE.BufferAttribute(Float32Array.from({ length: n }, rand), 1))
   const m = new THREE.Points(geo, new THREE.ShaderMaterial({
     transparent: true, depthWrite: false, blending: THREE.AdditiveBlending,
-    uniforms: { ...wind, uCol: { value: new THREE.Color() }, uFly: { value: 0 }, uPx: { value: 800 }, uCam: { value: new THREE.Vector3() } },
+    uniforms: { ...wind, uCol: { value: new THREE.Color() }, uFly: { value: 0 }, uPx: { value: 800 }, uCam: { value: new THREE.Vector3() }, uRound: { value: 0 } }, // uRound 1: all round the camera and at its height
     vertexShader: /* glsl */ `
-      attribute float seed; uniform float uTime, uGust, uFly, uPx; uniform vec3 uCam; varying float vA;
+      attribute float seed; uniform float uTime, uGust, uFly, uPx, uRound; uniform vec3 uCam; varying float vA;
       void main() {
         vec3 box = vec3(14.0, 3.6, 22.0);
         vec3 p = position * box;
         float t = uTime * (0.12 + 0.1 * seed);
         p += vec3(sin(t * 3.0 + seed * 40.0) * 0.9 + uTime * 0.12 + uGust * 2.0, sin(t * 4.3 + seed * 90.0) * 0.35, cos(t * 2.6 + seed * 70.0) * 0.9);
-        vec3 o = vec3(uCam.x - 7.0, 0.1, uCam.z - 21.0);
+        vec3 o = mix(vec3(uCam.x - 7.0, 0.1, uCam.z - 21.0), uCam - box * 0.5, uRound);
         p = o + mod(p - o, box);
         vec4 mv = viewMatrix * vec4(p, 1.0);
         float blink = mix(0.35, pow(0.5 + 0.5 * sin(uTime * (0.9 + seed) + seed * 60.0), 6.0) * 1.6, uFly);
@@ -366,7 +400,7 @@ function leaves(n) {
         l.p.y -= dt * (0.32 * l.f - Math.min(0.5, gust * 0.35))
         l.p.x += dt * (Math.sin(t * l.f * 1.7 + l.a) * 0.5 + 0.18 + gust * 2.4)
         l.p.z += dt * (Math.cos(t * l.f * 1.3 + l.a) * 0.3 + gust * 0.6)
-        const h = bank(l.p.x, l.p.z) < 0 ? 0.012 : land(l.p.x, l.p.z) - 0.1
+        const h = here.bank(l.p.x, l.p.z) < 0 ? 0.012 : here.land(l.p.x, l.p.z) - 0.1
         if (l.p.y < h) l.p.y = h > 0.012 ? between(3, 5) : 0.012
       }
       if (l.p.x > cam.x + 7) l.p.x -= 13
@@ -386,7 +420,7 @@ function leaves(n) {
 
 // --- planting ------------------------------------------------------------------------------
 export async function buildForest({ lite }) {
-  const { models: M, sets, pano, env } = await load()
+  const { models: M, sets, pano, env, person } = await load()
   const root = new THREE.Group()
   const barkMat = new THREE.MeshStandardMaterial({ map: sets.bark.map, normalMap: sets.bark.normalMap, roughnessMap: sets.bark.hra, aoMap: sets.bark.hra, normalScale: new THREE.Vector2(1.6, 1.6) })
   barkMat.onBeforeCompile = (s) => { // packed as height, roughness, occlusion: occlusion is in blue here
@@ -404,17 +438,11 @@ export async function buildForest({ lite }) {
 
   const floorMat = floor(sets)
   const o = new THREE.Object3D(), up = new THREE.Vector3(0, 1, 0), nrm = new THREE.Vector3(), tint = new THREE.Color()
-  const cells = Array.from({ length: CELLS }, (_, c) => {
-    const z0 = -(c + 1) * CELL
-    const cell = new THREE.Group(), small = new THREE.Group()
-    cell.add(small)
-    const ground_ = new THREE.Mesh(ground(z0), floorMat)
-    ground_.receiveShadow = true
-    cell.add(ground_)
-
+  // puts scans down on a map; everything of one kind becomes one instanced mesh
+  const planter = (land, taken) => {
     const lots = new Map() // part -> list of matrices
     const put = (part, x, z, { scale = 1, sink = 0, tilt = 0, lean = 0, yaw = rand() * TAU, y = land(x, z), little = false }) => {
-      if (blocked(x, z, little) || clear(x, z, little)) return
+      if (taken(x, z, little)) return
       nrm.set(land(x - 0.2, z) - land(x + 0.2, z), 0.4, land(x, z - 0.2) - land(x, z + 0.2)).normalize().lerp(up, 1 - tilt).normalize()
       o.quaternion.setFromUnitVectors(up, nrm)
       o.rotateY(yaw)
@@ -425,6 +453,28 @@ export async function buildForest({ lite }) {
       if (!lots.has(part)) lots.set(part, Object.assign([], { little }))
       lots.get(part).push(o.matrix.clone())
     }
+    const plant = () => [...lots].map(([{ geo, mat }, list]) => {
+      const m = new THREE.InstancedMesh(geo, mat, list.length)
+      list.forEach((x, i) => {
+        m.setMatrixAt(i, x)
+        if (list.little) m.setColorAt(i, tint.setRGB(between(0.75, 1.1), between(0.8, 1.05), between(0.6, 0.9)))
+      })
+      m.castShadow = m.receiveShadow = true
+      m.computeBoundingSphere()
+      if (list.little) m.layers.set(1) // left out of the reflection
+      return m
+    })
+    return { put, plant }
+  }
+  const cells = Array.from({ length: CELLS }, (_, c) => {
+    const z0 = -(c + 1) * CELL
+    const cell = new THREE.Group(), small = new THREE.Group()
+    cell.add(small)
+    const ground_ = new THREE.Mesh(ground(z0), floorMat)
+    ground_.receiveShadow = true
+    cell.add(ground_)
+
+    const { put, plant } = planter(land, (x, z, little) => blocked(x, z, little) || clear(x, z, little))
     const spot = (near, far, bias = 1) => { // a place on either bank, metres from the edge
       const z = z0 + rand() * CELL, side = rand() < 0.5 ? -1 : 1
       return [streamX(z) + side * (streamW(z) + near + (far - near) * rand() ** bias), z]
@@ -445,24 +495,15 @@ export async function buildForest({ lite }) {
     many(9, () => put(pick(rocks), ...spot(-0.35, 0.7), { scale: between(0.28, 0.62), sink: 0.05, tilt: 0.5 }))
     many(6, () => put(pick(rocks), ...spot(1.5, 9), { scale: between(0.5, 1.25), sink: 0.1, tilt: 0.8 }))
     many(16, () => put(pick(M.rock_moss_set_02), ...spot(-0.7, 0.5), { scale: between(0.1, 0.26), tilt: 0.6 }))
-    many(2, () => put(pick(logs), ...spot(0.7, 5), { scale: between(1, 1.6), sink: -0.05, tilt: 1 }))
+    many(2, () => put(pick(logs), ...spot(2.1, 6), // clear of the oars
+      { scale: between(1, 1.6), sink: -0.05, tilt: 1 }))
     if (c % 2) put(stumps[0], ...spot(1.2, 3), { scale: 1.2, tilt: 0.6 })
     many(26 * few, () => put(pick(M.fern_02), ...spot(0.25, 7, 1.5), { scale: between(0.8, 1.7), tilt: 0.7, little: true }))
     many(12 * few, () => put(M.shrub_04[0], ...spot(0.4, 5), { scale: between(1.6, 3), tilt: 0.4, little: true }))
     many(60 * few, () => put(pick(M.weed_plant_02), ...spot(0.1, 5, 1.4), { scale: between(1.6, 3), tilt: 0.8, little: true }))
     many(420 * few, () => put(pick(M.grass_medium_01), ...spot(0.05, 7, 1.7), { scale: between(1.3, 2.6), tilt: 0.7, sink: 0.01, little: true }))
 
-    lots.forEach((list, { geo, mat }) => {
-      const m = new THREE.InstancedMesh(geo, mat, list.length)
-      list.forEach((x, i) => {
-        m.setMatrixAt(i, x)
-        if (list.little) m.setColorAt(i, tint.setRGB(between(0.75, 1.1), between(0.8, 1.05), between(0.6, 0.9)))
-      })
-      m.castShadow = m.receiveShadow = true
-      m.computeBoundingSphere()
-      if (list.little) m.layers.set(1) // left out of the reflection
-      ;(list.little ? small : cell).add(m)
-    })
+    for (const m of plant()) (m.layers.mask === 2 ? small : cell).add(m) // layer 1: undergrowth, left out of the reflection
     root.add(cell)
     return { cell, small, mid: z0 + CELL / 2 }
   })
@@ -503,19 +544,53 @@ export async function buildForest({ lite }) {
   const backdrop = sky(pano)
   const air = motes(lite ? 160 : 380)
   const fall = leaves(lite ? 26 : 60)
-  root.add(stream, backdrop, air, fall)
+  const rower = boat({ wood: sets.wood, lamp: M.lantern }, person)
+  rower.root.visible = false // home page only
+  root.add(stream, backdrop, air, fall, rower.root)
+
+  // the UGC, Stories and Work pages have maps of their own, planted on the first visit (one for wide and one for tall screens).
+  // The Contact page adds a branch over the stream of the valley
+  const maps = {}
+  const MAPS = {
+    ugc: { land: coveLand, bank: coveBank, make: cove },
+    stories: { land: glade, bank: () => 9, make: treehouse },
+    work: { land: yard, bank: () => 9, make: den },
+    contact: { land, bank, make: (list, kit) => pigeons(list, { ...kit, x: streamX(-58), z: -58 }) },
+  }
+  const visit = (page, things, tall, redraw) => { // things: the ads, stories, shows or contacts to show; redraw: called as the pictures arrive
+    Object.values(maps).forEach((m) => ((m.root.visible = false), m.stop?.()))
+    const map = MAPS[page]
+    Object.assign(here, map ? { bank: map.bank, land: map.land } : { bank, land })
+    stream.material.uniforms.uCove.value = page === 'ugc' ? 1 : 0
+    const dry = page === 'stories' || page === 'work'
+    stream.visible = fall.visible = !dry // no water there, and the camera climbs above the falling leaves, or goes indoors
+    air.material.uniforms.uRound.value = dry ? 1 : 0
+    if (!map) return null
+    const key = page + tall
+    if (!maps[key]) {
+      seed = 4 // the same place on every visit
+      const { uFog, uDensity } = stream.material.uniforms
+      maps[key] = map.make(things, {
+        tall, lite, redraw, land: map.land, floorMat, wood, rocks, plants: plants.map(([list]) => list), rand, few, ...planter(map.land, () => false),
+        uniforms: { uTime: wind.uTime, uSunCol: wind.uSunCol, uFog, uDensity }, uTime: wind.uTime, relief, sets, lamp: M.lantern, leafy,
+      })
+      root.add(maps[key].root)
+    }
+    maps[key].root.visible = true
+    return maps[key]
+  }
 
   // move cells ahead of the camera, hide undergrowth too far away to see
   const follow = (cam) => {
     for (const { cell, small, mid } of cells) {
       cell.position.z = LOOP * Math.round((cam.z - 22 - mid) / LOOP)
       const away = cam.z - (mid + cell.position.z)
-      cell.visible = away > -CELL && away < 52
+      cell.visible = here.land === land && away > -CELL && away < 52
       small.visible = away > -CELL && away < 26
     }
     stream.position.set(0, 0, cam.z - 32)
     backdrop.position.copy(cam)
     air.material.uniforms.uCam.value.copy(cam)
   }
-  return { root, env, stream, backdrop, air, fall, follow, signs }
+  return { root, env, stream, backdrop, air, fall, follow, signs, rower, visit }
 }

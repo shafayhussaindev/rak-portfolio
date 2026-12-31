@@ -56,7 +56,7 @@ export async function wipe(swap) {
 
 // --- the shared frame ------------------------------------------------------------------------
 const mouse = { x: innerWidth / 2, y: innerHeight / 2 }
-const ring = { x: mouse.x, y: mouse.y }
+const tail = { x: mouse.x, y: mouse.y } // where the cursor's tag is
 let hot = null // element under the pointer that reacts (magnetic / tilt)
 const marquees = new Set()
 export const marquee = (el) => {
@@ -72,13 +72,10 @@ function frame(t) {
   pulse.vel += (v - pulse.vel) * 0.12
   root.style.setProperty('--vel', pulse.vel.toFixed(3))
 
-  // cursor ring trails the dot with the same lerp the ink uses for its swirl
-  ring.x += (mouse.x - ring.x) * 0.18
-  ring.y += (mouse.y - ring.y) * 0.18
-  if (cursor) {
-    dot.style.transform = `translate3d(${mouse.x}px, ${mouse.y}px, 0)`
-    cursor.style.transform = `translate3d(${ring.x}px, ${ring.y}px, 0)`
-  }
+  // the tag trails the cursor with the same lerp the ink uses for its swirl, and swings as it is pulled along
+  tail.x += (mouse.x - tail.x) * 0.18
+  tail.y += (mouse.y - tail.y) * 0.18
+  if (tag) tag.style.transform = `translate3d(${tail.x}px, ${tail.y}px, 0) rotate(${(4 + Math.max(-22, Math.min(22, (mouse.x - tail.x) * 0.3))).toFixed(2)}deg)`
 
   // marquees: constant drift, pushed by scroll velocity, eased to a crawl while hovered
   for (const m of marquees) {
@@ -93,16 +90,12 @@ function frame(t) {
   requestAnimationFrame(frame)
 }
 
-// --- cursor, magnetic, tilt (fine pointers only) --------------------------------------------
-let cursor, dot
+// --- cursor tag, magnetic, tilt (fine pointers only). The wooden cursor itself is plain CSS (index.css) ---
+let tag
 const rest = () => ['--mx', '--my', '--rx', '--ry'].forEach((k) => hot?.style.removeProperty(k))
 if (fine && !still) {
-  cursor = Object.assign(document.createElement('div'), { className: 'cursor', ariaHidden: 'true' })
-  cursor.innerHTML = '<span></span>'
-  cursor.dataset.label = ''
-  dot = Object.assign(document.createElement('div'), { className: 'cursor-dot', ariaHidden: 'true' })
-  document.body.append(cursor, dot)
-  root.classList.add('has-cursor')
+  tag = Object.assign(document.createElement('div'), { className: 'cursor-tag wood', ariaHidden: 'true', innerHTML: '<span></span>' })
+  document.body.append(tag)
 
   addEventListener('pointermove', (e) => {
     mouse.x = e.clientX
@@ -128,14 +121,11 @@ if (fine && !still) {
     const el = e.target.closest?.('[data-tilt], .magnetic')
     if (el !== hot) (rest(), (hot = el))
     const label = e.target.closest?.('[data-cursor]')?.dataset.cursor
-    cursor.dataset.label = label ?? ''
-    cursor.firstChild.textContent = label ?? ''
-    cursor.classList.toggle('link', !label && !!e.target.closest?.('a, button, [role=button]'))
+    if (label) tag.firstChild.textContent = label
+    tag.classList.toggle('on', !!label)
   })
-  addEventListener('pointerdown', () => (cursor.classList.add('down'), rest())) // flat before shared-layout transitions measure
-  addEventListener('pointerup', () => cursor.classList.remove('down'))
-  document.documentElement.addEventListener('pointerleave', () => cursor.classList.add('gone'))
-  document.documentElement.addEventListener('pointerenter', () => cursor.classList.remove('gone'))
+  addEventListener('pointerdown', rest) // flat before shared-layout transitions measure
+  root.addEventListener('pointerleave', () => tag.classList.remove('on'))
 }
 
 if (!still) requestAnimationFrame(frame)

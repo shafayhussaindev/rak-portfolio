@@ -11,7 +11,7 @@ const dice = (s) => () => ((s = (s * 16807) % 2147483647) / 2147483647)
 const canvas = (w, h) => Object.assign(document.createElement('canvas'), { width: w, height: h }).getContext('2d')
 
 // a round leaf with a notch at angle 0, wavy, its rim turned up
-function pad() {
+export function pad() {
   const rings = 10, segs = 72
   const geo = new THREE.PlaneGeometry(1, 1, segs, rings)
   const { position: p, uv } = geo.attributes
@@ -32,7 +32,7 @@ function pad() {
 }
 
 // leaf skin: colour and relief, veins forking from the stalk to the rim
-function skin() {
+export function skin() {
   const N = 1024, c = canvas(N, N), h = canvas(N, N), rnd = dice(5)
   const g = c.createRadialGradient(N / 2, N / 2, 0, N / 2, N / 2, N / 2)
   ;[[0, '#8fa14e'], [0.12, '#5f8437'], [0.55, '#467530'], [0.86, '#386428'], [0.94, '#5c5a2a'], [1, '#6b3a26']].forEach(([k, col]) => g.addColorStop(k, col))
@@ -90,7 +90,7 @@ function labels(tools, cols, rows, tall) {
 }
 
 // a water lily: three rings of cupped petals round a golden heart
-function lily() {
+export function lily() {
   const petal = (len, lift, turn) => {
     const geo = new THREE.PlaneGeometry(2, 1, 4, 7)
     const { position: p } = geo.attributes, col = new Float32Array(p.count * 3), c = new THREE.Color()

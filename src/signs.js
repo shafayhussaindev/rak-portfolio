@@ -139,7 +139,7 @@ function nails(spots, mat) {
 
 const iron = () => new THREE.MeshStandardMaterial({ color: '#2a2521', metalness: 0.9, roughness: 0.55 })
 
-function lantern(parts) {
+export function lantern(parts) {
   const g = new THREE.Group()
   parts.forEach(({ geo, mat }) => {
     mat.transmission = 0 // the refraction pass would draw the whole forest again

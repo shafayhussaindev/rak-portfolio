@@ -1,13 +1,18 @@
 import { Canvas, useFrame, useThree } from '@react-three/fiber'
 import { useEffect, useMemo, useState } from 'react'
 import * as THREE from 'three'
+import { FONTS } from './books.js'
 import { buildForest, streamX, wind } from './forestModel.js'
 import { fine, lenis, pulse, still, world } from './motion.js'
 
-// A misty forest stream (forestModel.js). Scrolling walks the camera up the water; every page is another stretch of the
+// A misty forest stream (forestModel.js). Scrolling walks the camera up the water, on the home page behind a rowing boat (boat.js); every page is another stretch of the
 // same valley at another hour. On the home page the walk stops at two wooden signs (signs.js), where the words of the page
 // burn into the planks, and ends above a pond with the tech stack on lily pads (pond.js). The films page
-// walks from screen to screen of a forest cinema (cinema.js). The HTML stays underneath for links, keyboards and screen readers (html.carved in index.css).
+// walks from screen to screen of a forest cinema (cinema.js), the UGC page stands still at a pond of its own (cove.js),
+// the Stories page climbs a tree behind a squirrel, to a house full of books (treehouse.js),
+// the Work page flies into a cottage where a cat is watching the work on television (den.js),
+// and the Contact page stands in front of a branch with messenger pigeons (pigeons.js).
+// The HTML stays underneath for links, keyboards and screen readers (html.carved in index.css).
 // Scroll speed and page changes blow through the trees, the cursor looks around and touches the water.
 // The last full-screen pass adds depth of field, ground mist and light shafts.
 // Dims while a story is open (body[data-story]).
@@ -18,9 +23,10 @@ const HOURS = {
   home: { at: 0, fog: '#3d5550', density: 0.042, sun: ['#ffb56b', 5.5, -11, 15], sky: 0.8, air: '#ffd9a0', fly: 0 }, // first sun
   films: { at: 13, fog: '#5a4034', density: 0.045, sun: ['#ff7a33', 6.5, 9, 9], sky: 0.55, air: '#ffb070', fly: 0 }, // sundown
   cloudline: { fog: '#7d6a96', density: 0.034, sun: ['#ff6f86', 6, 9, 9], sky: 0.95, air: '#c4efff', fly: 0, mist: 1 }, // films, second screen: above the clouds
-  ugc: { at: 24, fog: '#5d7562', density: 0.036, sun: ['#fff0c4', 5, -16, 24], sky: 1, air: '#fff3cf', fly: 0 }, // fresh morning
-  stories: { at: 33, fog: '#1c3040', density: 0.045, sun: ['#8fb8e8', 2.2, 12, 20], sky: 0.38, air: '#c8ff7a', fly: 1 }, // moonlight
-  work: { at: 41, fog: '#3a544c', density: 0.052, sun: ['#d6ecd8', 2.8, -8, 26], sky: 0.85, air: '#e4ffe9', fly: 0 }, // after rain
+  ugc: { at: 0, fog: '#5a7a68', density: 0.027, sun: ['#fff0c4', 6.5, -34, 42], sky: 1.1, air: '#fff3cf', fly: 0 }, // fresh morning, at the cove
+  stories: { at: 0, fog: '#1f3547', density: 0.036, sun: ['#9cc2ee', 3.2, 24, 30], sky: 0.55, air: '#c8ff7a', fly: 1 }, // moonlight
+  work: { at: 41, fog: '#33415a', density: 0.036, sun: ['#ffa98a', 2.4, 28, 16], sky: 0.5, air: '#ffd27a', fly: 1 }, // dusk
+  den: { fog: '#1c1512', density: 0.006, sun: ['#ffa98a', 1.6, 28, 16], sky: 0.16, air: '#5a4326', fly: 0 }, // the same, indoors
   gallery: { at: 48, fog: '#5b4c33', density: 0.04, sun: ['#ffc061', 6, 14, 17], sky: 0.65, air: '#ffe0a0', fly: 0 }, // late gold
   contact: { at: 55, fog: '#2e3550', density: 0.044, sun: ['#ff9f8a', 3.2, -7, 7], sky: 0.5, air: '#ffd76a', fly: 1 }, // blue hour
 }
@@ -32,6 +38,7 @@ uniform sampler2D tDepth;
 uniform vec2 uRes;
 uniform float uTime;
 uniform float uDim;
+uniform float uSharp;  // 1 while a phone fills the view: things near the lens stay sharp
 uniform float uClose;  // 1 while reading a sign: the forest behind it goes soft
 uniform mat4 uInv;     // clip to world
 uniform vec3 uCam;
@@ -66,7 +73,7 @@ vec3 view(vec2 p) {
   float grain = hash(gl_FragCoord.xy + fract(uTime) * 61.0);
 
   // depth of field: focus a few steps ahead, what brushes past the lens melts away
-  float blur = clamp((1.0 / dist - 0.42) * 26.0, 0.0, 16.0) + smoothstep(mix(14.0, mix(4.5, 9.5, uShow), uClose), mix(45.0, 18.0, uClose), dist) * mix(1.6, 6.0, uClose);
+  float blur = clamp((1.0 / dist - 0.42) * 26.0, 0.0, 16.0) * (1.0 - uSharp) + smoothstep(mix(14.0, mix(4.5, 9.5, uShow), uClose), mix(45.0, 18.0, uClose), dist) * mix(1.6, 6.0, uClose);
   blur *= uRes.y / 1000.0;
   vec3 c = texture2D(tScene, uv).rgb;
   if (blur > 0.6) {
@@ -81,7 +88,7 @@ vec3 view(vec2 p) {
   // mist lying on the water, drifting; brighter towards the sun
   float toSun = max(dot(ray, uSunDir), 0.0), reach = min(dist, 34.0), keep_ = 1.0;
   float lid = uMist > 0.0 ? 1.8 : 2.4; // no mist above this height, so nothing to look up there
-  float cross_ = (lid - uCam.y) / (abs(ray.y) < 1e-4 ? 1e-4 : ray.y), from = uCam.y > lid ? (ray.y < 0.0 ? cross_ : reach) : 0.0;
+  float cross_ = (lid - uCam.y) / (ray.y < 0.0 ? min(ray.y, -1e-4) : max(ray.y, 1e-4)), from = uCam.y > lid ? (ray.y < 0.0 ? cross_ : reach) : 0.0;
   float seg = max(0.0, (uCam.y < lid && ray.y > 0.0 ? min(reach, cross_) : reach) - from);
   vec3 mistC = uFog * 1.5 + uSunCol * (0.012 + 0.09 * pow(toSun, 5.0)), lit = vec3(0.0);
   float steps = uMist > 0.0 ? 13.0 : 7.0, soft = fract(52.9829 * fract(dot(gl_FragCoord.xy, vec2(0.06711, 0.00584)) + uTime * 3.1)); // clouds are thick: look closer, most of all near the lens
@@ -141,9 +148,10 @@ const PINS = { // page: name, element, words
   home: () => [['about', '.about-pin'], ['cases', '.cases'], ['pond', '.stack']].map(([name, q]) => [name, document.querySelector(q), WORDS[name]]),
   films: () => [...document.querySelectorAll('.film-pin')].map((el, i) => [`film${i}`, el, WORDS.film]),
 }
+const CHASE = { gap: 3.7, side: 0.6, up: 0.6, aim: 1.4 } // the camera behind the boat: metres back, to the side, above eye height; height it looks at
 const saver = navigator.connection?.saveData // then the cinema shows stills
 
-function Stage({ page, forest }) {
+function Stage({ page, ad, ads, story, stories, show, shows, contacts, forest }) {
   const { gl, scene, camera, size, viewport, invalidate, setFrameloop, setDpr } = useThree()
   const hour = HOURS[page] ?? HOURS.home
   const lights = useMemo(() => {
@@ -155,7 +163,8 @@ function Stage({ page, forest }) {
     sun.shadow.normalBias = 0.03
     const ember = new THREE.PointLight('#ff6a1c', 0, 4, 1.8) // where the wood burns
     const lamp = new THREE.PointLight('#ffc48a', 0, 9, 1.7) // the lantern of the nearest sign
-    return { sun, target: sun.target, ember, lamp }
+    const stern = new THREE.PointLight('#ffd3a1', 0, 6, 1.6) // the lantern in the boat: it lights the rower's back
+    return { sun, target: sun.target, ember, lamp, stern }
   }, [])
 
   const post = useMemo(() => {
@@ -164,7 +173,7 @@ function Stage({ page, forest }) {
       vertexShader: vert, fragmentShader: frag, depthTest: false, depthWrite: false,
       uniforms: {
         tScene: { value: target.texture }, tDepth: { value: target.depthTexture }, uRes: { value: new THREE.Vector2(1, 1) }, uTime: wind.uTime,
-        uDim: { value: 0 }, uClose: { value: 0 }, uMist: { value: 0 }, uShow: { value: 0 }, uGlowPos: { value: new THREE.Vector3() }, uGlowCol: { value: new THREE.Color(0) },
+        uDim: { value: 0 }, uSharp: { value: 0 }, uClose: { value: 0 }, uMist: { value: 0 }, uShow: { value: 0 }, uGlowPos: { value: new THREE.Vector3() }, uGlowCol: { value: new THREE.Color(0) },
         uInv: { value: new THREE.Matrix4() }, uCam: { value: new THREE.Vector3() }, uSunDir: wind.uSunDir, uSunCol: wind.uSunCol,
         uFog: { value: new THREE.Color() }, uSunUv: { value: new THREE.Vector3() },
       },
@@ -174,8 +183,8 @@ function Stage({ page, forest }) {
     return { target, u: material.uniforms, scene: new THREE.Scene().add(quad), camera: new THREE.Camera() }
   }, [])
   const live = useMemo(() => ({
-    frozen: still, frames: 0, clock: 0, ptr: new THREE.Vector2(), look: new THREE.Vector2(), y: null, stops: [], glide: 0, gust: 0, touch: 0,
-    ray: new THREE.Raycaster(), hit: new THREE.Vector3(), flat: new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), v: new THREE.Vector3(), aim: new THREE.Vector3(), m: new THREE.Matrix4(), c: new THREE.Color(),
+    frozen: still, frames: 0, clock: 0, ptr: new THREE.Vector2(), look: new THREE.Vector2(), y: null, stops: [], glide: 0, gust: 0, touch: 0, run: 0, lead: 0, pace: 0, boat: null, chase: null, cove: null, tree: null, den: null, loft: null, zoom: 0, ad: 0, story: -1, corners: Array.from({ length: 4 }, () => new THREE.Vector3()),
+    ray: new THREE.Raycaster(), hit: new THREE.Vector3(), flat: new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), v: new THREE.Vector3(), aim: new THREE.Vector3(), m: new THREE.Matrix4(), c: new THREE.Color(), q: new THREE.Quaternion(), out: new THREE.Vector3(),
   }), [])
 
   // the light of one hour, or part of the way (k) to another
@@ -203,9 +212,11 @@ function Stage({ page, forest }) {
     scene.fog ??= new THREE.FogExp2()
     scene.environment = forest.env
     setLight(hour)
-    live.y = null
+    live.y = live.boat = live.chase = null
+    live.run = page === 'home' && !still ? 9 : 0 // the boat rows in from this far downstream
+    forest.rower.root.visible = page === 'home'
     invalidate()
-  }, [hour, forest, scene, live, setLight, invalidate])
+  }, [hour, page, forest, scene, live, setLight, invalidate])
 
   // the signs of the home page and the screens of the films page, made once per screen shape from the words in the page
   const tall = size.width < size.height
@@ -234,7 +245,104 @@ function Stage({ page, forest }) {
     }
   }, [page, tall, forest, live, invalidate])
 
-  if (import.meta.env.DEV) window.__forest = { gl, scene, camera, forest, live, lights, post, wind } // for tuning in the console
+  // the UGC page: its own map, and no scrolling. The buttons of the page are laid over the frogs and their phones
+  useEffect(() => {
+    if (page !== 'ugc') return
+    live.cove = Object.assign(forest.visit('ugc', ads, tall, invalidate), { links: [...document.querySelectorAll('.ugc-open')] })
+    live.zoom = 0
+    lights.ember.color.set('#ffe9d0') // the glow of the second phone
+    document.documentElement.classList.add('carved')
+    invalidate()
+    return () => {
+      forest.visit(null)
+      live.cove = null
+      lights.ember.color.set('#ff6a1c')
+      post.u.uSharp.value = 0
+      document.documentElement.classList.remove('carved', 'zoomed')
+    }
+  }, [page, tall, forest, live, lights, post, ads, invalidate])
+  useEffect(() => { // an ad was opened (its phone comes up to the lens) or closed
+    if (ad >= 0) (live.ad = ad), live.cove?.phones[ad].restart()
+    live.open = ad >= 0
+    invalidate()
+  }, [ad, live, invalidate])
+
+  // the Stories page: its own map as well. The buttons of the page are laid over the books on the shelf
+  useEffect(() => {
+    if (page !== 'stories' || still) return
+    const el = document.querySelector('.climb')
+    live.tree = Object.assign(forest.visit('stories', stories, tall, invalidate), { el, links: [...el.querySelectorAll('.shelf-book')] })
+    lights.ember.distance = 5
+    document.documentElement.classList.add('carved')
+    const reveal = (e) => { // tabbing to a book climbs up to it
+      if (live.tree.links.includes(e.target) && live.tree.near < 0.95) lenis.scrollTo(el.offsetTop + el.offsetHeight - innerHeight)
+    }
+    document.addEventListener('focusin', reveal)
+    invalidate()
+    return () => {
+      document.removeEventListener('focusin', reveal)
+      forest.visit(null)
+      live.tree = null
+      lights.ember.distance = 4
+      post.u.uSharp.value = 0
+      document.documentElement.classList.remove('carved', 'zoomed')
+    }
+  }, [page, tall, forest, live, lights, post, stories, invalidate])
+  useEffect(() => {
+    live.story = story
+    invalidate()
+  }, [story, live, invalidate])
+
+  useEffect(() => { // what is on television. Before the next effect: that one starts with it
+    live.show = show
+    live.den?.tune(show)
+    invalidate()
+  }, [show, live, invalidate])
+
+  // the Work page: its own map too. The buttons of the page are laid over the picture and the thumbnails on the television
+  useEffect(() => {
+    if (page !== 'work' || still) return
+    const el = document.querySelector('.den')
+    live.den = Object.assign(forest.visit('work', shows, tall, invalidate), { el, links: [el.querySelector('.den-tv'), ...el.querySelectorAll('.den-thumb')], near: 0 })
+    live.den.tune(live.show, true)
+    lights.ember.distance = lights.stern.distance = 6
+    document.documentElement.classList.add('carved')
+    const reveal = (e) => { // tabbing to the television flies up to it
+      if (el.contains(e.target) && live.den.near < 0.95) lenis.scrollTo(el.offsetTop + el.offsetHeight - innerHeight)
+    }
+    document.addEventListener('focusin', reveal)
+    invalidate()
+    return () => {
+      document.removeEventListener('focusin', reveal)
+      forest.visit(null)
+      live.den = null
+      lights.ember.distance = 4
+      lights.ember.color.set('#ff6a1c')
+      lights.stern.color.set('#ffd3a1')
+      post.u.uSharp.value = 0
+      document.documentElement.classList.remove('carved')
+    }
+  }, [page, tall, forest, live, lights, post, shows, invalidate])
+
+  // the Contact page: no scrolling. Its links are laid over the pigeons
+  useEffect(() => {
+    if (page !== 'contact') return
+    live.loft = Object.assign(forest.visit('contact', contacts, tall, invalidate), { links: [...document.querySelectorAll('.post-bird')], head: document.querySelector('.post-head'), foot: document.querySelector('.footer') })
+    const redraw = () => invalidate() // a static frame shows the chosen pigeon too
+    for (const a of live.loft.links) a.onpointerenter = a.onpointerleave = a.onfocus = a.onblur = redraw
+    lights.ember.distance = 7
+    document.documentElement.classList.add('carved')
+    invalidate()
+    return () => {
+      forest.visit(null)
+      live.loft = null
+      lights.ember.distance = 4
+      post.u.uSharp.value = 0
+      document.documentElement.classList.remove('carved')
+    }
+  }, [page, tall, forest, live, lights, post, contacts, invalidate])
+
+  if (import.meta.env.DEV) window.__forest = { gl, scene, camera, forest, live, lights, post, wind, CHASE } // for tuning in the console
 
   useEffect(() => {
     if (still || !fine) return
@@ -270,6 +378,9 @@ function Stage({ page, forest }) {
   }, [size, viewport.dpr, page, camera, post, invalidate])
 
   useFrame((_, dt) => {
+    if (live.shown === size && document.querySelector('.ladder[open]')) return // blurred behind the menu: the last picture stays
+    live.shown = size
+    const real = Math.min(dt, 0.5)
     dt = Math.min(dt, 0.1)
     const { u } = post
     const e = (r) => (live.frozen ? 1 : 1 - Math.exp(-dt * r))
@@ -313,15 +424,16 @@ function Stage({ page, forest }) {
         const start = r.top + scrollY, end = start + r.height - H
         const [w, h] = s.sign.span
         s.back = Math.max(h / 2 / half / 0.88, w / 2 / half / camera.aspect / 0.93) // far enough to see all of it
-        if (s.sign.foot !== undefined) { // fill the space under the heading or the menu bar
-          const title = s.sign.over ? s.el.firstElementChild : document.querySelector('.topbar'), head = parseFloat(getComputedStyle(title).top) + title.offsetHeight
-          s.back = Math.max(s.back, h / 2 / half / 0.97 / (1 - (head + s.sign.foot) / H))
-          s.shift = ((head - s.sign.foot) / H) * half * s.back
-        }
         const last = s === stops.at(-1) // the walk ends here
+        if (s.sign.foot !== undefined) { // fill the space between the heading or the menu bar and the bottom, or the footer once it is there
+          const foot = Math.max(s.sign.foot, last ? H - document.querySelector('.footer').getBoundingClientRect().top + 14 : 0)
+          const title = s.sign.over ? s.el.firstElementChild : document.querySelector('.topbar'), head = parseFloat(getComputedStyle(title).top) + title.offsetHeight
+          s.back = Math.max(s.back, h / 2 / half / 0.97 / (1 - (head + foot) / H))
+          s.shift = ((head - foot) / H) * half * s.back
+        }
         s.near = ease((y - start) / H / 1.15 + 1) * (last ? 1 : 1 - ease((y - end) / H / (s.sign.leave ?? 0.9)))
         s.away = (y - end) / H
-        s.burnt = s.sign.over ? clamp((y - start) / H + 0.45) : clamp((y - start + H * 0.12) / (end - start) / 0.78)
+        s.burnt = s.name === 'cases' || s.sign.run ? 1 : s.sign.over ? clamp((y - start) / H + 0.45) : clamp((y - start + H * 0.12) / (end - start) / 0.78) // Case studies and films: already written
         const stand = -(s.sign.at.z + s.sign.dir.z * s.back)
         if (walked === null && y < end) {
           const k = clamp((y - from[0]) / (start - from[0]))
@@ -331,6 +443,9 @@ function Stage({ page, forest }) {
       }
       walked ??= from[1] + (y - from[0]) / H * 4
     }
+    const afloat = forest.rower.root.visible
+    if (ready) live.run *= live.frozen ? 0 : Math.exp(-dt * 0.42)
+    walked -= live.run
     live.look.lerp(live.ptr, e(2))
     const { x: lx, y: ly } = live.look
     const z = -walked + live.glide * 5
@@ -344,7 +459,80 @@ function Stage({ page, forest }) {
     camera.position.set(streamX(z) * 0.85 + Math.sin(t * 0.31) * 0.06 + lx * 0.3, 1.02 + live.glide * 1.3 + Math.sin(t * 0.47) * 0.03 + ly * 0.12, z)
     camera.position.y += high * 0.95
     live.aim.set(streamX(z - 8) * 0.8 + lx * 1.1, 1.42 + live.glide * 0.5 + ly * 0.35, z - 8)
-    u.uClose.value = 0
+    if (afloat) { // behind the boat: it pulls ahead on a stroke or a fast scroll, and the camera catches up
+      const near = Math.max(0, ...stops.map((s) => s.near)), pond = stops.at(-1)
+      live.lead += (Math.max(-0.5, Math.min(1.1, live.pace * 0.22)) - live.lead) * e(1.4)
+      let bz = -walked - CHASE.gap - live.lead - 1.8 * near // at a sign it waits a little further on
+      if (pond) bz = Math.max(bz, pond.sign.at.z + Math.tan(rad(camera.userData.fov / 2)) * pond.back + 0.7) // moors below the lily pads
+      live.boat ??= bz
+      const speed = live.frozen ? 0 : (live.boat - bz) / Math.max(dt, 0.001)
+      live.boat = bz
+      live.pace += (speed - live.pace) * e(3)
+      const { root: hull, light, oars } = forest.rower, bx = streamX(bz) * 0.9
+      hull.position.set(bx, 0.012 * Math.sin(t * 1.1) - 0.006, bz)
+      hull.rotation.set(0.008 * Math.sin(t * 0.9) - Math.min(0.03, Math.abs(live.pace) * 0.01), Math.atan((streamX(bz + 0.6) - streamX(bz - 0.6)) * 0.75), 0.014 * Math.sin(t * 0.8 + 1))
+      hull.updateMatrixWorld()
+      const k = ease(y / H) // once the title has gone the boat gets the middle of the picture
+      live.v.set(bx, 1.2, bz)
+      live.chase ??= live.v.clone()
+      live.chase.x += (bx - live.chase.x) * e(1.6)
+      camera.position.x = live.chase.x * 0.7 + streamX(z) * 0.3 + CHASE.side + lx * 0.35
+      camera.position.y += CHASE.up
+      live.aim.set(live.chase.x + lx * 0.25, CHASE.aim - 0.25 * k + live.glide * 0.5 + ly * 0.2, Math.min(bz, z - CHASE.gap)) // past the moored boat: still ahead
+      const { caught } = forest.rower.step(live.frozen ? 0 : dt, t, live.pace, near, live.hit.set(streamX(bz - 6) * 0.9 + lx * 3, 1.3 + ly * 1.5, bz - 6))
+      const flow = forest.stream.material.uniforms
+      flow.uBoat.value.set(bx, bz, hull.rotation.y, 0.5 + Math.min(0.9, Math.abs(live.pace) * 0.35))
+      oars.forEach((o, i) => {
+        const ring = flow.uOars.value[i]
+        ring.z += dt
+        if (caught) ring.copy(hull.localToWorld(live.hit.copy(o.tip))).setY(live.hit.z).setZ(0)
+      })
+      lights.stern.position.copy(hull.localToWorld(live.hit.set(0.5, 1.45, 2)))
+      lights.stern.intensity = 3.6 * light.flame.scale.x
+    } else (lights.stern.intensity = 0), (forest.stream.material.uniforms.uBoat.value.w = 0)
+    if (live.cove) { // far enough back to see all the frogs
+      const { seats } = live.cove, half = Math.tan(rad(camera.userData.fov / 2))
+      const back = tall ? 0 : Math.max(0, 2.75 / (half * camera.aspect) - 4.5)
+      camera.position.set(lx * 0.22 + Math.sin(t * 0.31) * 0.03, (tall ? 3.1 : 1.75) + live.glide * 0.8 + ly * 0.1 + back * 0.12, back)
+      live.aim.set(lx * 0.1, tall ? 0.95 : 0.98, tall ? -6 : seats[0][1] - 1.2)
+      live.cove.step(live.frozen ? 0 : dt, t, {
+        hot: live.zoom ? -1 : live.cove.links.findIndex((a) => a.matches(':hover, :focus-visible')), playing: ready && !live.frozen && !saver && !document.hidden,
+        eye: camera.position, px: gl.domElement.height, touch: forest.stream.material.uniforms.uTouch.value,
+      })
+    }
+    if (live.tree) {
+      const { el } = live.tree, footer = H - document.querySelector('.footer').getBoundingClientRect().top + 14
+      const bar = document.querySelector('.topbar'), end = el.offsetTop + el.offsetHeight - H
+      live.tree.near = live.tree.step(live.frozen ? 0 : dt, t, clamp(y / (end - H * 0.3)), { half: Math.tan(rad(camera.userData.fov / 2)), aspect: camera.aspect, head: bar.offsetTop + bar.offsetHeight + 10, foot: Math.max(20, footer), H }, camera.position, live.aim)
+      const calm = 1 - 0.6 * live.tree.near
+      camera.position.add(live.v.set(lx * 0.3 * calm + Math.sin(t * 0.31) * 0.03, ly * 0.12 + Math.sin(t * 0.47) * 0.02 + live.glide * 0.8, 0))
+    }
+    if (live.den) {
+      const { den } = live, { el } = den, footer = H - document.querySelector('.footer').getBoundingClientRect().top + 14
+      const bar = document.querySelector('.topbar'), k = clamp(y / (el.offsetTop + el.offsetHeight - H * 1.3))
+      den.near = den.step(live.frozen ? 0 : dt, t, k, { half: Math.tan(rad(camera.userData.fov / 2)), aspect: camera.aspect, head: bar.offsetTop + bar.offsetHeight + 14, foot: Math.max(20, footer), H }, camera.position, live.aim)
+      const calm = 1 - 0.75 * den.near
+      camera.position.add(live.v.set((lx * 0.2 + Math.sin(t * 0.31) * 0.025) * calm, (ly * 0.1 + Math.sin(t * 0.47) * 0.015) * calm + live.glide * 0.8, 0))
+      den.in = ease((k - 0.3) / 0.16)
+      setLight(hour, HOURS.den, den.in)
+      live.v.copy(den.face).project(camera) // where her head was in the last picture: she looks up when the pointer comes near
+      const near = live.touch > 0.02 && Math.hypot((live.v.x - live.ptr.x) * camera.aspect, live.v.y - live.ptr.y) < 0.28
+      const meets = k > 0.44 && k < 0.82
+      const calls = !document.querySelector('dialog[open]')
+      den.on = den.watch(live.frozen ? 0 : dt, t, {
+        want: ready && k > 0.12, move: calls && !live.frozen && !saver && !document.hidden, fond: meets || near ? 1 : 0,
+        hot: den.links.findIndex((a, i) => i && a.matches(':hover, :focus-visible')) - 1,
+      }, camera.position)
+      den.links[0].dataset.pic = den.tv.page() // the button opens the picture that is on
+    }
+    if (live.loft) { // far enough back to see every pigeon between the title and the footer
+      const { W, H: high_, mid } = live.loft, half = Math.tan(rad(camera.userData.fov / 2)), foot = H - live.loft.foot.getBoundingClientRect().top + 14, head = live.loft.head.getBoundingClientRect().bottom
+      const back = Math.max(high_ / 2 / half / 0.97 / (1 - (head + foot) / H), W / 2 / half / camera.aspect), shift = ((head - foot) / H) * half * back
+      camera.position.copy(mid).add({ x: lx * 0.3 + Math.sin(t * 0.31) * 0.02, y: shift + 0.1 + ly * 0.12 + Math.sin(t * 0.47) * 0.012 + live.glide * 0.6, z: back })
+      live.aim.copy(mid).add({ x: 0, y: shift, z: 0 })
+      live.loft.step(live.frozen ? 0 : dt, t, live.loft.links.findIndex((a) => a.matches(':hover, :focus-visible')), camera.position)
+    }
+    u.uClose.value = u.uSharp.value = live.loft ? 1 : 0
     let above = 0 // 1 when looking down on the pond
     for (const s of stops) { // step off the path, up to the sign
       if (s.near <= 0) continue
@@ -364,15 +552,49 @@ function Stage({ page, forest }) {
     camera.lookAt(live.aim)
     camera.rotateZ(-lx * 0.012 + Math.sin(t * 0.23) * 0.004)
     camera.fov = camera.userData.fov + live.glide * 14 + Math.min(1, Math.abs(pulse.vel)) * 5
+    if (live.cove) {
+      live.zoom = clamp(live.zoom + (live.frozen ? 9 : real / 1.1) * (live.open ? 1 : -1))
+      const k = ease(live.zoom), video = document.querySelector('.ad video')
+      if (video) live.rect = video.getBoundingClientRect()
+      if (k > 0 && live.rect) { // up to the phone, until its glass covers the page's own video exactly
+        const { at, out, glass } = live.cove.phones[live.ad], r = live.rect
+        const m = live.cove.H / r.height // metres per pixel
+        glass.getWorldQuaternion(live.q)
+        live.v.set(-(r.left + r.width / 2 - size.width / 2) * m, (r.top + r.height / 2 - H / 2) * m, 0).applyQuaternion(live.q)
+        live.v.add(at).addScaledVector(out, (H * m) / 2 / Math.tan(rad(camera.userData.fov / 2)))
+        camera.position.lerp(live.v, k)
+        camera.quaternion.slerp(live.q, k)
+        camera.fov += (camera.userData.fov - camera.fov) * k
+      }
+      u.uClose.value = k
+      u.uSharp.value = k
+      document.documentElement.classList.toggle('zoomed', live.zoom === 1)
+    }
     camera.updateProjectionMatrix()
     camera.updateMatrixWorld()
+    if (live.tree) { // the chosen book flies up until it lies exactly where the page's own book is
+      const { links, near } = live.tree, spot = document.querySelector('.book-spot')
+      if (spot) live.rect = spot.getBoundingClientRect()
+      if (live.rect) {
+        const r = live.rect, m = live.tree.BH / r.height // metres per pixel
+        live.hit.set((r.left + r.width / 2 - size.width / 2) * m, -(r.top + r.height / 2 - H / 2) * m, -(H * m) / 2 / Math.tan(rad(camera.fov / 2))).applyMatrix4(camera.matrixWorld)
+      }
+      live.zoom = live.tree.shelf(live.frozen ? 1 : real, { hot: links.findIndex((a) => a.matches(':hover, :focus-visible')), open: live.story, still: live.frozen, gone: document.querySelector('.book.here') }, camera, live.hit)
+      const k = ease(live.zoom)
+      u.uClose.value = Math.max(k, 0.5 * near)
+      u.uSharp.value = Math.max(k, near)
+      document.documentElement.classList.toggle('zoomed', live.zoom === 1)
+    }
+    if (live.den) u.uClose.value = u.uSharp.value = u.uShow.value = live.den.in
     forest.follow(camera.position)
     forest.fall.userData.step(t, live.frozen ? 0 : dt, camera.position, live.gust)
     forest.air.material.uniforms.uPx.value = gl.domElement.height
 
     // sun and its shadow window follow the walk in whole steps, so shadow edges hold still
     const sz = Math.round((z - 11 * (1 - above)) / 3) * 3
-    lights.target.position.set(0, 0, sz)
+    lights.target.position.set(0, live.tree ? 4 : 0, live.tree ? 0 : sz)
+    if (live.loft) lights.target.position.copy(live.loft.mid)
+    if (live.den) lights.target.position.set(0, 1, 1)
     lights.sun.position.copy(wind.uSunDir.value).multiplyScalar(30).add(lights.target.position)
     // signs: burn, sparks, lantern, sway, and the page's links laid over the planks
     let lit = null
@@ -439,6 +661,88 @@ function Stage({ page, forest }) {
       })
     }
     if (!lit) lights.lamp.intensity = lights.ember.intensity = 0
+    if (live.cove) {
+      const { phones, links, H: tallness } = live.cove
+      ;[lights.lamp, lights.ember, lights.stern].forEach((l, i) => { // the phones light their frogs
+        l.position.copy(phones[i].at).addScaledVector(phones[i].out, 0.3)
+        l.intensity = 0.9
+      })
+      lights.lamp.color.set('#ffe9d0')
+      lights.lamp.distance = 4
+      links.forEach((a, i) => { // over frog and phone; --x: where the phone is
+        const { raft, side } = phones[i]
+        let l = Infinity, r = -Infinity, up = Infinity, low = -Infinity
+        for (const x of [side * 1.02, -side * 0.72]) for (const y of [0, tallness + 0.12]) {
+          const p = raft.localToWorld(live.v.set(x, y, 0)).project(camera), px = (p.x * 0.5 + 0.5) * size.width, py = (0.5 - p.y * 0.5) * H
+          ;(l = Math.min(l, px)), (r = Math.max(r, px)), (up = Math.min(up, py)), (low = Math.max(low, py))
+        }
+        const c = (live.v.copy(phones[i].at).project(camera).x * 0.5 + 0.5) * size.width
+        Object.assign(a.style, { left: `${l}px`, top: `${up}px`, width: `${r - l}px`, height: `${low - up}px`, opacity: live.zoom ? 0 : 1 })
+        a.style.setProperty('--x', `${c - l}px`)
+      })
+    }
+    if (live.tree) {
+      const { tree } = live, stage = tree.el.firstElementChild.getBoundingClientRect(), flick = tree.flame.scale.x
+      lights.lamp.position.copy(tree.lamp) // over the shelf
+      lights.lamp.color.set('#ffc488')
+      lights.lamp.distance = 9
+      lights.lamp.intensity = 5
+      lights.ember.position.copy(tree.door).add({ x: -0.1, y: 0.05, z: 0.3 })
+      lights.ember.color.set('#ffb469')
+      lights.ember.intensity = 3.2 * flick
+      lights.stern.position.copy(tree.spot).addScaledVector(tree.normal, 0.9).add({ x: 0, y: 0.55, z: 0 }) // keeps the squirrel in sight
+      lights.stern.intensity = 2.2 * (1 - 0.8 * tree.near)
+      tree.links.forEach((a, i) => {
+        let l = Infinity, r = -Infinity, up = Infinity, low = -Infinity
+        for (const c of live.zoom ? [] : tree.corners(i, live.corners)) {
+          const p = c.project(camera), px = (p.x * 0.5 + 0.5) * size.width, py = (0.5 - p.y * 0.5) * H
+          ;(l = Math.min(l, px)), (r = Math.max(r, px)), (up = Math.min(up, py)), (low = Math.max(low, py))
+        }
+        a.style.pointerEvents = tree.near > 0.9 ? 'auto' : 'none'
+        if (!live.zoom) Object.assign(a.style, { left: `${l - stage.left}px`, top: `${up - stage.top}px`, width: `${r - l}px`, height: `${low - up}px` })
+      })
+    }
+
+    if (live.den) {
+      const { den } = live, stage = den.el.firstElementChild.getBoundingClientRect(), flick = den.flame.scale.x
+      lights.lamp.position.copy(den.glow) // the lamp in the corner
+      lights.lamp.color.set('#ffcb96')
+      lights.lamp.distance = 9
+      lights.lamp.intensity = 14 - 8 * den.in // seen from the dark outside it is brighter
+      lights.ember.position.copy(den.light) // the television
+      lights.ember.color.copy(den.colour)
+      lights.ember.intensity = 9 * den.on
+      lights.stern.position.copy(den.door).add({ x: 0.05, y: 0.1, z: 0.35 }) // the lantern at the door; indoors a soft light over the couch
+      if (den.in > 0.5) lights.stern.position.copy(den.face).add({ x: 0.5, y: 1.3, z: 0.5 })
+      lights.stern.color.set('#ffb469')
+      lights.stern.intensity = (den.in > 0.5 ? 1.5 : 3.4 * flick) * Math.abs(den.in * 2 - 1)
+      den.links.forEach((a, i) => {
+        let l = Infinity, r = -Infinity, up = Infinity, low = -Infinity
+        for (const c of den.corners(i, live.corners)) {
+          const p = c.project(camera), px = (p.x * 0.5 + 0.5) * size.width, py = (0.5 - p.y * 0.5) * H
+          ;(l = Math.min(l, px)), (r = Math.max(r, px)), (up = Math.min(up, py)), (low = Math.max(low, py))
+        }
+        Object.assign(a.style, { left: `${l - stage.left}px`, top: `${up - stage.top}px`, width: `${r - l}px`, height: `${low - up}px`, opacity: ease(den.near * 3 - 2), pointerEvents: den.near > 0.9 ? 'auto' : 'none' })
+      })
+    }
+    if (live.loft) {
+      const { mid, links, corners } = live.loft
+      lights.lamp.position.copy(mid).add({ x: -1.6, y: 1.1, z: 2.3 }) // warm from the left, cool from the right
+      lights.lamp.color.set('#ffcf9a')
+      lights.lamp.distance = 9
+      lights.lamp.intensity = 13
+      lights.ember.position.copy(mid).add({ x: 2.2, y: 0.4, z: 2 })
+      lights.ember.color.set('#a9bdf0')
+      lights.ember.intensity = 6
+      links.forEach((a, i) => {
+        let l = Infinity, r = -Infinity, up = Infinity, low = -Infinity
+        for (const c of corners(i, live.corners)) {
+          const p = c.project(camera), px = (p.x * 0.5 + 0.5) * size.width, py = (0.5 - p.y * 0.5) * H
+          ;(l = Math.min(l, px)), (r = Math.max(r, px)), (up = Math.min(up, py)), (low = Math.max(low, py))
+        }
+        Object.assign(a.style, { left: `${l}px`, top: `${up}px`, width: `${r - l}px`, height: `${low - up}px` })
+      })
+    }
 
     // the cursor touches the water
     live.touch *= Math.exp(-dt * 0.9)
@@ -452,6 +756,11 @@ function Stage({ page, forest }) {
     u.uInv.value.copy(live.m.multiplyMatrices(camera.projectionMatrix, camera.matrixWorldInverse).invert())
     u.uCam.value.copy(camera.position)
 
+    // the shadows and the reflection each draw the forest again: take turns, one of them per frame
+    live.turn = !live.turn
+    gl.shadowMap.autoUpdate = false
+    gl.shadowMap.needsUpdate = live.frozen || live.turn
+    forest.stream.userData.skip = !live.frozen && live.turn
     gl.setRenderTarget(post.target)
     gl.render(scene, camera)
     gl.setRenderTarget(null)
@@ -469,17 +778,17 @@ function Stage({ page, forest }) {
 // start loading as soon as this chunk arrives; the intro counter follows along
 THREE.DefaultLoadingManager.onProgress = (_, done, total) => (world.progress = done / total)
 world.progress = 0
-const fonts = Promise.all(['40px Michroma', '700 40px Manrope'].map((f) => document.fonts.load(f))).catch(() => {}) // to write on the signs
+const fonts = Promise.all(['40px Michroma', '700 40px Manrope', ...FONTS].map((f) => document.fonts.load(f))).catch(() => {}) // to write on the signs
 const planted = buildForest({ lite: !fine }).then((f) => fonts.then(() => f))
 world.ready = planted.then(() => new Promise((r) => setTimeout(r, 500)), () => {}) // half a second to compile and draw
 
-export default function Forest({ page }) {
+export default function Forest({ page, ad, ads, story, stories, show, shows, contacts }) {
   const [forest, setForest] = useState(null)
   useEffect(() => void planted.then(setForest, (err) => console.error('Forest did not load', err)), [])
   return (
     <div className="scene" aria-hidden="true">
       <Canvas shadows="percentage" frameloop={still ? 'demand' : 'always'} dpr={[1, 1.5]} gl={{ antialias: false, alpha: false, powerPreference: 'high-performance' }}>
-        {forest && <Stage page={page} forest={forest} />}
+        {forest && <Stage page={page} ad={ad} ads={ads} story={story} stories={stories} show={show} shows={shows} contacts={contacts} forest={forest} />}
       </Canvas>
     </div>
   )

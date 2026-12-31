@@ -11,7 +11,7 @@ const W = 3.6, H = (W * 9) / 16, HEM = 0.09 // the picture, and the plain cloth 
 const num = (x) => x.toFixed(4)
 
 // the film as light: what the last pass (film() in Forest.jsx) will turn back into the film's own colours
-const LIGHT = /* glsl */ `
+export const LIGHT = /* glsl */ `
 vec3 unfilm(vec3 y) { // y: linear
   y = min(y, 0.93);
   vec3 a = 2.51 - 2.43 * y, b = 0.03 - 0.59 * y, c = -0.14 * y;
@@ -102,6 +102,18 @@ function beam(lens, cy, uniforms) {
   m.frustumCulled = false
   m.layers.set(1) // left out of the reflection
   return m
+}
+
+// the colour of a picture or film as a whole: the light its screen throws around
+let probe
+export function average(img, out) {
+  if (!img?.naturalWidth && !img?.videoWidth) return
+  probe ??= Object.assign(document.createElement('canvas'), { width: 4, height: 4 }).getContext('2d', { willReadFrequently: true })
+  probe.drawImage(img, 0, 0, 4, 4)
+  const d = probe.getImageData(0, 0, 4, 4).data
+  let r = 0, g = 0, b = 0
+  for (let i = 0; i < 64; i += 4) (r += d[i]), (g += d[i + 1]), (b += d[i + 2])
+  out.setRGB(r / 4080, g / 4080, b / 4080, THREE.SRGBColorSpace)
 }
 
 let props // projector and linen, fetched when the cinema is first visited
@@ -195,7 +207,6 @@ export function screen({ title, meta, film, poster }, { wood, tree, stump, uTime
 
   // the film: fetched and played only while its screen is on
   let video, moving, on = 0, look = 0
-  const probe = Object.assign(document.createElement('canvas'), { width: 4, height: 4 }).getContext('2d', { willReadFrequently: true })
   const colour = new THREE.Color(), aim = new THREE.Color()
   return {
     root, swing, colour, u, middle: cy, last: false,
@@ -222,14 +233,7 @@ export function screen({ title, meta, film, poster }, { wood, tree, stump, uTime
       }
       if (on > 0.01 && (look += dt) > 0.12) { // the colour the screen throws on the forest
         look = 0
-        const img = u.tFilm.value.image
-        if (img && (img.naturalWidth || img.videoWidth)) {
-          probe.drawImage(img, 0, 0, 4, 4)
-          const d = probe.getImageData(0, 0, 4, 4).data
-          let r = 0, g = 0, b = 0
-          for (let i = 0; i < 64; i += 4) (r += d[i]), (g += d[i + 1]), (b += d[i + 2])
-          aim.setRGB(r / 4080, g / 4080, b / 4080, THREE.SRGBColorSpace)
-        }
+        average(u.tFilm.value.image, aim)
       }
       colour.lerp(aim, 1 - Math.exp(-dt * 6))
       return u.uOn.value

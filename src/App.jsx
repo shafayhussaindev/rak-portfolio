@@ -1,6 +1,7 @@
 import { lazy, Suspense, useEffect, useRef, useState } from 'react'
 import Stories from './Stories.jsx'
-import { intro, wipe, marquee } from './motion.js'
+import { intro, wipe, marquee, still } from './motion.js'
+import { drop, SECONDS } from './ladder.js'
 
 const Backdrop = lazy(() => import('./Forest.jsx')) // alternatives: ./Lens.jsx, ./Ink.jsx, ./Film.jsx, ./Sculpture.jsx, ./Chrome.jsx, ./Scene.jsx
 
@@ -29,17 +30,19 @@ const STORIES = POSTS.map((p) => {
     id: p.id,
     title,
     cover: p.images[0].src,
+    place: p.location,
+    blurb: p.caption.replace(/\s*#\w+/g, ''),
     parts: p.images.map((a, i) => ({
       src: a.src,
       alt: `${title}, part ${i + 1} of ${p.images.length}`,
-      text: text(p.id, String(i + 1).padStart(2, '0')) || (i === 0 ? [p.caption, p.location].filter(Boolean).join(' · ') : ''),
+      text: text(p.id, String(i + 1).padStart(2, '0')), // caption, printed under the picture
     })),
   }
 })
 
 // Optional copy per folder. Folders not listed here still show up, titled from the folder name.
 const NICHES = {
-  noir: { title: 'Illustrated Stories', blurb: 'Painterly story series told one frame at a time. Riviera casinos, lake garages, stables, barbershops, a flower shop and a night drive. Pick a cover to read the whole story.' },
+  noir: { title: 'Illustrated Stories', blurb: 'Painterly story series told one frame at a time. Riviera casinos, lake garages, stables, barbershops, a flower shop and a night drive. Follow the squirrel up to the tree house and pick a book.' },
   characters: { title: 'Character Design', blurb: 'Turnarounds and character sheets ready for animation, consistent from every angle.' },
   mascot: { title: 'Mascot Worlds', blurb: 'One mascot, hundreds of outfits. A full brand character system across professions and countries.' },
   lifestyle: { title: 'Lifestyle & Models', blurb: 'Consistent AI talent across locations. Editorial lifestyle shots for brands.' },
@@ -52,15 +55,33 @@ const titleOf = (c) => NICHES[c]?.title ?? c.replace(/[-_]/g, ' ')
 
 // screen: a small silent copy for the forest cinema; #t skips the opening logo. Every film needs a place in SCREENS (forestModel.js).
 const FILMS = [
-  { src: '/media/polo-field.mp4', screen: '/media/polo-field-screen.mp4#t=4.5', poster: '/media/polo-field.jpg', title: 'The Polo Field', meta: 'Short film · Trailer' },
-  { src: '/media/cloudline.mp4', screen: '/media/cloudline-screen.mp4', poster: '/media/cloudline.jpg', title: 'Above the Cloudline', meta: 'Animated short · Trailer' },
+  { src: '/media/polo-field.mp4', screen: '/media/polo-field-screen.mp4#t=4.5', poster: '/media/polo-field.jpg', title: 'The Polo Field', meta: 'Trailer' },
+  { src: '/media/cloudline.mp4', screen: '/media/cloudline-screen.mp4', poster: '/media/cloudline.jpg', title: 'Above the Cloudline', meta: 'Animated short video' },
 ]
-const UGC = [
-  { src: '/media/ugc-1.mp4', poster: '/media/ugc-1.jpg', title: 'Fragrance, living room' },
-  { src: '/media/ugc-2.mp4', poster: '/media/ugc-2.jpg', title: 'Fragrance, bathroom' },
+const UGC = [ // every ad needs a frog: LOOKS and SEATS in cove.js
+  { src: '/media/ugc-1.mp4', poster: '/media/ugc-1.jpg', title: 'Fragrance, by the bath' },
+  { src: '/media/ugc-3.mp4', poster: '/media/ugc-3.jpg', title: 'Eyewear, the silver visor' },
+  { src: '/media/ugc-4.mp4', poster: '/media/ugc-4.jpg', title: 'Accessories, after the ninth hole' },
+]
+
+// What is on the cat's television on the Work page (den.js): the films and ads play, the pictures of every other folder follow each other
+const SHOWS = [
+  ...FILMS,
+  ...UGC.map((u) => ({ ...u, meta: 'UGC ad' })),
+  ...cats.filter((c) => c !== 'noir').map((c) => { // noir has its own Stories page
+    const pics = ART.filter((a) => a.cat === c).map((a) => a.src)
+    return { cat: c, title: titleOf(c), meta: `${pics.length} ${pics.length === 1 ? 'picture' : 'pictures'}`, pics, poster: pics[0] }
+  }),
 ]
 
 const EMAIL = 'hello@ray4nimates.ai' // TODO: real contact details
+
+// The Contact page: every line gets a messenger pigeon with this icon on its letter. icon: an outline on a 24 x 24 grid
+const CONTACTS = [
+  { kind: 'Email', text: EMAIL, href: `mailto:${EMAIL}`, cursor: 'Write', icon: 'M3 5h18v14H3z M3 6l9 7.5L21 6' },
+  { kind: 'Social', text: 'Instagram', href: 'https://www.instagram.com/ray4nimates.ai', cursor: 'Follow', icon: 'M7 3h10a4 4 0 0 1 4 4v10a4 4 0 0 1-4 4H7a4 4 0 0 1-4-4V7a4 4 0 0 1 4-4z M12 8a4 4 0 1 0 0 8a4 4 0 1 0 0-8z M17.2 6.8h.01' },
+  { kind: 'Network', text: 'LinkedIn', href: 'https://www.linkedin.com/in/rayyanalikhandev', cursor: 'Connect', icon: 'M5 3h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2z M7.5 10.5v6 M7.5 7.2h.01 M11.5 16.5v-6 M11.5 13.2a2.6 2.6 0 0 1 5.2 0v3.3' },
+]
 
 // Icons live in public/stack/. Sources: LobeHub icons, Devicon, Simple Icons, and the tools' own sites.
 const STACK = {
@@ -96,10 +117,9 @@ const popIn = (el) => {
 const PAGES = ['Films', 'UGC', 'Stories', 'Work', 'Gallery', 'Contact']
 
 // Home content. About and Case studies are burnt into wooden signs in the forest (Forest.jsx reads the words from here).
-const HERO_TAGS = [['Films', '#/films'], ['Animation', '#/work'], ['UGC Ads', '#/ugc'], ['Stories', '#/stories']]
 const CASES = [
-  ['The Polo Field', 'Short film · Trailer', '#/films'],
-  ['Above the Cloudline', 'Animated short · Trailer', '#/films'],
+  ['The Polo Field', 'Trailer', '#/films'],
+  ['Above the Cloudline', 'Animated short video', '#/films'],
   ['Fragrance UGC', 'UGC ads', '#/ugc'],
   ['Illustrated Stories', 'Painterly story series', '#/stories'],
   ['Mascot Worlds', 'Character design', '#/work'],
@@ -110,10 +130,14 @@ export default function App() {
   const [filter, setFilter] = useState('all')
   const [open, setOpen] = useState(-1)
   const [film, setFilm] = useState(null)
+  const [ad, setAd] = useState(-1) // the UGC ad being watched
+  const [story, setStory] = useState(-1) // the book being read
+  const [show, setShow] = useState(0) // what the cat is watching
   const [page, setPage] = useState(route)
+  const ladder = useRef() // the menu on small screens
   useEffect(() => {
     intro()
-    const go = () => wipe(() => setPage(route())) // curtain covers, page swaps underneath, curtain lifts
+    const go = () => (ladder.current.close(), wipe(() => (setAd(-1), setStory(-1), setPage(route())))) // curtain covers, page swaps underneath, curtain lifts
     addEventListener('hashchange', go)
     return () => removeEventListener('hashchange', go)
   }, [])
@@ -127,7 +151,7 @@ export default function App() {
   return (
     <>
       <Suspense fallback={null}>
-        <Backdrop page={page} />
+        <Backdrop page={page} ad={ad} ads={UGC} story={story} stories={STORIES} show={show} shows={SHOWS} contacts={CONTACTS} />
       </Suspense>
 
       {/* one curtain for the intro and every page change */}
@@ -148,21 +172,17 @@ export default function App() {
           ))}
         </nav>
         <a className="btn magnetic" href={`mailto:${EMAIL}`}>Hire me</a>
+        <button className="log" aria-label="Open menu" aria-haspopup="dialog" onClick={() => letDown(ladder.current)} />
       </header>
+      <Ladder ref={ladder} page={page} />
 
       <main id="content">
         {page === 'home' && <>
         <header className="hero">
-          <nav className="hero-tags" aria-label="What I make">
-            {HERO_TAGS.map(([t, h], i) => <a key={t} href={h} className="glass pill-tag magnetic" style={{ '--i': i }}>{t}</a>)}
-          </nav>
           <h1 className="hero-title hero-logo">
             <img src="/logo.webp" alt="Ray4nimates.ai, Generative Media" width="1661" height="230" fetchPriority="high" />
           </h1>
-
-          <div className="hero-collage">
-            <img className="hero-art" src="/media/me.webp" alt="Ray4nimates character in a white suit and silver mask" width="356" height="1161" fetchPriority="high" />
-          </div>
+          {/* below the logo: the character rows up the stream (boat.js) */}
         </header>
 
         {/* pinned while the camera stands at the board */}
@@ -217,24 +237,50 @@ export default function App() {
         </>}
 
         {page === 'ugc' && <>
-        <SectionTitle id="ugc">UGC Ads</SectionTitle>
-        <section className="ugc">
-          {UGC.map((u) => <Phone key={u.src} {...u} />)}
-          <div className="glass ugc-copy reveal">
-            <h3>Ads that feel like people, not production.</h3>
+        <h1 className="display sm ugc-title">UGC Ads</h1>
+        {/* laid over the frogs watching the ads on their phones (cove.js); without the 3D the posters show */}
+        <section className="ugc" aria-label="UGC ads">
+          {UGC.map((u, i) => (
+            <button key={u.src} className="ugc-open" data-cursor="Watch" aria-label={`Watch ${u.title}, UGC ad with sound`} onClick={() => setAd(i)}>
+              <img src={u.poster} alt="" /><span className="pill">▶ Watch with sound</span>
+            </button>
+          ))}
+          <div className="glass ugc-copy">
+            <h2>Ads that feel like people, not production.</h2>
             <p>Scroll-stopping vertical spots for TikTok, Reels and Shorts. Product-true, on-brand and fast to iterate.</p>
           </div>
         </section>
         </>}
 
         {page === 'stories' && <>
-        <SectionTitle id="stories">Stories</SectionTitle>
-        <p className="page-lede">{NICHES.noir.blurb}</p>
-        <Stories stories={STORIES} />
+        <div className="climb-head">
+          <SectionTitle id="stories">Stories</SectionTitle>
+          <p className="page-lede">{NICHES.noir.blurb}</p>
+        </div>
+        <Stories stories={STORIES} open={story} setOpen={setStory} />
         </>}
 
         {page === 'work' && <>
-        <SectionTitle id="work">Work</SectionTitle>
+        <div className="climb-head">
+          <SectionTitle id="work">Work</SectionTitle>
+          <p className="page-lede">Somebody is already watching. Come in, there is room on the couch.</p>
+        </div>
+        {/* laid over the television of the cat (den.js); without the 3D the lists below show instead */}
+        <section className="den" aria-label="On television">
+          <div className="den-stage">
+            <div className="den-tv">
+              <button className="den-open" data-cursor={SHOWS[show].src ? 'Play' : 'View'} aria-label={SHOWS[show].src ? `Watch ${SHOWS[show].title} with sound` : `Look at ${SHOWS[show].title}, ${SHOWS[show].meta}`}
+                onClick={(e) => (SHOWS[show].src ? setFilm(SHOWS[show]) : setOpen(ART.findIndex((a) => a.src === SHOWS[show].pics[e.currentTarget.parentNode.dataset.pic ?? 0])))}>
+                <span className="den-name"><strong>{SHOWS[show].title}</strong><small>{SHOWS[show].meta}</small></span>
+                <span className="pill">{SHOWS[show].src ? '▶ Watch with sound' : 'View'}</span>
+              </button>
+              {SHOWS[show].cat && <button className="pill den-all" onClick={() => showAll(SHOWS[show].cat)}>See all →</button>}
+            </div>
+            {SHOWS.map((s, i) => (
+              <button key={s.title} className="den-thumb" aria-label={`Put on ${s.title}, ${s.meta}`} aria-pressed={i === show} onClick={() => setShow(i)}><span className="pill" aria-hidden="true">{s.title}</span></button>
+            ))}
+          </div>
+        </section>
         {cats.map((c) => {
           const items = ART.filter((a) => a.cat === c)
           if (c === 'noir') return null // has its own Stories page
@@ -278,17 +324,24 @@ export default function App() {
         </>}
 
         {page === 'contact' && <>
-        <SectionTitle id="contact">Contact</SectionTitle>
-        <Marquee words={["Let's talk", 'Films', 'Ads', 'Worlds']} />
-        <section className="glass contact reveal">
-          <h2 className="display sm">Let's make something</h2>
-          <a className="btn primary lg magnetic" href={`mailto:${EMAIL}`}>{EMAIL}</a>
-          <dl className="contact-strip contact-details">
-            <div><dt>Email</dt><dd><a href={`mailto:${EMAIL}`}>{EMAIL}</a></dd></div>
-            <div><dt>Website</dt><dd><a href="https://ray4nimates.ai" target="_blank" rel="noreferrer">ray4nimates.ai</a></dd></div>
-            <div><dt>Based</dt><dd>Worldwide · Remote</dd></div>
-          </dl>
-        </section>
+        <div className="post-head">
+          <h1 className="display sm">Contact</h1>
+          <p>Let's make something</p>
+        </div>
+        {/* laid over messenger pigeons, each with its letter (pigeons.js); without the 3D it is a row of cards */}
+        <ul className="post">
+          {CONTACTS.map(({ kind, text, href, icon, cursor }) => {
+            const Tag = href ? 'a' : 'div'
+            return (
+              <li key={kind}>
+                <Tag className="post-bird" href={href} data-cursor={cursor} {...(href?.startsWith('http') && { target: '_blank', rel: 'noreferrer' })}>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d={icon} /></svg>
+                  <span className="post-tag wood"><small>{kind}: </small><span>{text}</span></span>
+                </Tag>
+              </li>
+            )
+          })}
+        </ul>
         </>}
       </main>
 
@@ -300,6 +353,7 @@ export default function App() {
         <a href={`mailto:${EMAIL}`}>{EMAIL}</a>
       </footer>
 
+      {UGC[ad] && <Ad key={ad} {...UGC[ad]} onClose={() => setAd(-1)} />}
       {film && <Player {...film} onClose={() => setFilm(null)} />}
       <Lightbox list={shown.includes(ART[open]) ? shown : ART} art={ART} index={open} setIndex={setOpen} />
     </>
@@ -334,13 +388,39 @@ const Marquee = ({ words }) => {
   )
 }
 
-function Phone({ src, poster, title }) {
-  const [muted, setMuted] = useState(true)
+// The menu on small screens: planks on two ropes. Any click closes it: a plank, the log, or beside them.
+const Ladder = ({ ref, page }) => (
+  <dialog ref={ref} className="ladder" aria-label="Menu" onClick={() => ref.current.close()}>
+    <button className="log" aria-label="Close menu" />
+    <nav aria-label="Main">
+      <ul>
+        {PAGES.map((n) => (
+          <li key={n}><a className="wood" href={`#/${n.toLowerCase()}`} aria-current={page === n.toLowerCase() ? 'page' : undefined}><span>{n}</span></a></li>
+        ))}
+        <li><a className="wood pale" href={`mailto:${EMAIL}`}><span>Hire me</span></a></li>
+      </ul>
+    </nav>
+  </dialog>
+)
+function letDown(dialog) {
+  dialog.showModal()
+  if (still) return // it fades in (index.css)
+  const planks = [...dialog.querySelectorAll('li')]
+  drop(planks.map((p) => p.offsetTop), planks[0].offsetHeight).forEach((film, i) => {
+    planks[i].getAnimations().forEach((a) => a.cancel())
+    planks[i].animate(film.map(({ y, tilt }) => ({ transform: `translateY(${y.toFixed(2)}px) rotate(${tilt.toFixed(3)}deg)` })), SECONDS * 1000)
+  })
+}
+
+// A UGC ad with sound. The 3D phone flies up to exactly where this video lies (Forest.jsx), then the video takes over (html.zoomed).
+function Ad({ src, poster, title, onClose }) {
+  const ref = useRef()
+  useEffect(() => ref.current.showModal(), [])
   return (
-    <figure className="phone">
-      <video src={src} poster={poster} autoPlay muted={muted} loop playsInline preload="metadata" aria-label={title} />
-      <button className="pill sound" onClick={() => setMuted((m) => !m)}>{muted ? 'Sound on' : 'Mute'}</button>
-    </figure>
+    <dialog ref={ref} className="ad" aria-label={title} onClose={onClose} onClick={(e) => e.target === ref.current && ref.current.close()}>
+      <video src={src} poster={poster} controls autoPlay loop playsInline />
+      <div className="lb-bar"><span>{title}</span><button className="pill" onClick={() => ref.current.close()} aria-label="Close">✕</button></div>
+    </dialog>
   )
 }
 

@@ -1,0 +1,69 @@
+/* illustrated stories: overlapping cover stack + reader (Stories.jsx) */
+.story-stage { position: relative; margin-top: 1.5rem; overflow-x: clip; }
+.story-card {
+  position: absolute; left: 50%; top: 20px; padding: 0; border-radius: 18px;
+  background: none; border: 0;
+  box-shadow: 0 2px 4px rgba(0, 0, 0, 0.4), 0 22px 44px rgba(0, 0, 0, 0.55);
+  pointer-events: none; /* the stable hit strip handles the mouse; buttons keep focus + keyboard */
+}
+.story-card:focus-visible { outline: 3px solid var(--accent); outline-offset: 4px; }
+.story-art { width: 100%; height: 100%; border: 4px solid #fff; border-radius: 16px; overflow: hidden; background: #111; }
+.story-art img { width: 100%; height: 100%; object-fit: cover; user-select: none; }
+.story-hit { position: absolute; left: 50%; top: 20px; cursor: pointer; z-index: 100; }
+.story-title { min-height: 1.6em; margin-top: 0.6rem; text-align: center; font-family: var(--display); font-size: 0.85rem; letter-spacing: 0.12em; text-transform: uppercase; opacity: 0; transition: opacity 0.2s; }
+.story-title.on { opacity: 1; }
+
+/* narrow screens: one card in full view, neighbours peeking, native swipe */
+.story-swipe { display: flex; gap: 16px; overflow-x: auto; scroll-snap-type: x mandatory; padding: 12px 14vw 6px; margin: 0 -1.4rem; scrollbar-width: none; }
+.story-swipe::-webkit-scrollbar { display: none; }
+.story-swipe-item { flex: 0 0 62vw; scroll-snap-align: center; }
+.story-swipe .story-card { position: relative; left: auto; top: auto; width: 100%; aspect-ratio: 1 / 1.08; pointer-events: auto; display: block; }
+
+/* stories page: one separate card per story, artwork behind a decaying painted edge */
+.story-grid { list-style: none; padding: 0; margin: 2rem auto 0; max-width: 1180px; display: grid; grid-template-columns: repeat(auto-fill, minmax(min(240px, 100%), 1fr)); gap: 40px 28px; }
+.story-tile { display: block; width: 100%; padding: 0; border: 0; background: none; color: inherit; text-align: left; cursor: pointer; transition: transform 0.35s var(--ease); }
+.story-tile:hover { transform: translateY(-6px); }
+.story-tile:focus-visible { outline: 3px solid var(--accent); outline-offset: 6px; border-radius: 12px; }
+.tile-art { position: relative; aspect-ratio: 4 / 5; }
+.tile-paint { position: absolute; inset: 0; }
+.tile-title { display: block; margin-top: 0.4rem; padding-left: 7%; font-weight: 800; letter-spacing: 0.06em; text-transform: uppercase; }
+.tile-count { display: block; padding-left: 7%; font-size: 0.85rem; color: var(--muted); }
+
+/* one story opened: its parts fanned as prints */
+.story-view {
+  position: fixed; inset: 0; z-index: 50; display: flex; flex-direction: column; align-items: center; gap: 1rem; overflow-y: auto;
+  padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+  background: rgba(4, 9, 7, 0.94); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); color: var(--paper);
+}
+.story-view-body { width: min(1100px, 100%); margin-block: auto; }
+.story-view-head { text-align: center; }
+.story-view-head h2 { font-weight: 800; font-size: clamp(1.6rem, 4vw, 2.6rem); letter-spacing: 0.06em; text-transform: uppercase; }
+.story-view-head p { color: var(--muted); }
+.story-view .story-swipe { width: 100%; margin: 0; }
+
+
+/* reader overlay */
+.reader {
+  position: fixed; inset: 0; z-index: 60; display: grid; grid-template-rows: auto 1fr auto; justify-items: center; gap: 14px;
+  padding: max(16px, env(safe-area-inset-top)) 16px max(16px, env(safe-area-inset-bottom));
+  background: rgba(4, 9, 7, 0.94); backdrop-filter: blur(10px); -webkit-backdrop-filter: blur(10px); color: var(--paper);
+}
+.reader-bar { width: min(1100px, 100%); }
+/* frame stays put; the painted artwork is fitted inside it at its own aspect ratio, never cropped */
+.reader-frame { width: min(1100px, 100%); min-height: 0; display: grid; place-items: center; container-type: size; }
+.paint {
+  position: relative; aspect-ratio: var(--ar); width: min(100cqw, 100cqh * var(--ar));
+  border: 4px solid #fff; border-radius: 16px; overflow: hidden;
+}
+.reader-drag { position: absolute; inset: 0; touch-action: pan-y; cursor: grab; }
+.reader-drag:active { cursor: grabbing; }
+.paint-svg { position: absolute; inset: 0; width: 100%; height: 100%; }
+/* sharp HTML label over the lower-left of the artwork, outside the mask */
+.paint-label { position: absolute; left: 7%; bottom: 8%; pointer-events: none; text-shadow: 0 2px 12px rgba(0, 0, 0, 0.85), 0 1px 2px rgba(0, 0, 0, 0.9); }
+.paint-label h2 { font-weight: 800; font-size: clamp(1.1rem, 3cqw, 2rem); letter-spacing: 0.06em; text-transform: uppercase; line-height: 1.1; }
+.paint-label span { font-size: clamp(0.75rem, 1.4cqw, 0.95rem); letter-spacing: 0.08em; opacity: 0.85; font-variant-numeric: tabular-nums; }
+.reader-foot { width: min(1100px, 100%); display: grid; gap: 12px; }
+.reader-text { color: var(--muted); max-width: 70ch; margin: 0 auto; text-align: center; font-size: 0.95rem; }
+.reader-controls { display: flex; justify-content: center; flex-wrap: wrap; gap: 10px; }
+.reader-controls .btn:disabled { opacity: 0.35; cursor: default; }
+
